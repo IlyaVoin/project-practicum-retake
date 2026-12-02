@@ -17,6 +17,7 @@ services:
     build: ./backend
     environment:
       PGHOST: db
+      CAMPUSEVENTS_DEMO: ${CAMPUSEVENTS_DEMO:-1}
       PGDATABASE: campusevents
       PGUSER: campus
       PGPASSWORD: ${POSTGRES_PASSWORD:-campus-dev}
