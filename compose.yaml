@@ -32,5 +32,13 @@ services:
       timeout: 3s
       retries: 5
 
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "8080:80"
+
 volumes:
   campus-postgres:
