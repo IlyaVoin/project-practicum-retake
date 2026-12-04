@@ -6,12 +6,10 @@ import { dateKey, downloadCalendar, formatDate, formatTime, roleNames } from './
 import { useAction, useResource } from './hooks';
 import { Alert, Empty, Loading, OptionSelect, PageHeading, Status, TicketDialog } from './ui';
 
-export function Login({ session }) {
+export function AuthForm({ session, signup = false }) {
   const location = useLocation();
   const action = useAction();
   const returnTo = location.state?.returnTo;
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
 
   if (session.loading) return <Loading />;
   if (session.user) {
@@ -21,18 +19,30 @@ export function Login({ session }) {
 
   async function submit(event) {
     event.preventDefault();
-    const result = await action.run(() => api('/auth/login', { method: 'POST', body: { email, password } }));
+    const body = Object.fromEntries(new FormData(event.currentTarget));
+    const result = await action.run(() => api(signup ? '/auth/register' : '/auth/login', { method: 'POST', body }));
     if (!result) return;
     session.signIn(result);
   }
 
   return <div className="container page narrow">
-    <PageHeading title="Вход">Войдите, чтобы записаться на событие или управлять мероприятиями.</PageHeading>
+    <PageHeading title={signup ? 'Регистрация' : 'Вход'}>
+      {signup ? 'Создайте аккаунт студента, чтобы записываться на мероприятия.' : 'Войдите, чтобы записаться на событие или управлять мероприятиями.'}
+    </PageHeading>
     <form onSubmit={submit} className="panel stack">
       <Alert error={action.error} />
-      <label>Электронная почта<input type="email" autoComplete="username" maxLength={254} required value={email} onChange={event => setEmail(event.target.value)} /></label>
-      <label>Пароль<input type="password" autoComplete="current-password" maxLength={128} required value={password} onChange={event => setPassword(event.target.value)} /></label>
-      <button type="submit" className="button button-primary" disabled={action.busy}>Войти</button>
+      {signup && <label>Имя и фамилия<input name="full_name" autoComplete="name" maxLength={120} required /></label>}
+      <label>Электронная почта<input name="email" type="email" autoComplete="username" maxLength={254} required /></label>
+      <label>Пароль<input name="password" type="password" autoComplete={signup ? 'new-password' : 'current-password'}
+        minLength={signup ? 8 : undefined} maxLength={128} required aria-describedby={signup ? 'signup-password-hint' : undefined} />
+        {signup && <small id="signup-password-hint" className="muted">Не менее 8 символов</small>}
+      </label>
+      <button type="submit" className="button button-primary" disabled={action.busy}>{signup ? 'Создать аккаунт' : 'Войти'}</button>
+      <p>{signup ? 'Уже есть аккаунт? ' : 'Впервые в CampusEvents? '}
+        <Link className="text-link" to={signup ? '/login' : '/register'} state={{ returnTo }}>
+          {signup ? 'Войти' : 'Зарегистрироваться'}
+        </Link>
+      </p>
     </form>
   </div>;
 }
@@ -206,7 +216,7 @@ export function Notifications({ session }) {
       setFilters({ ...values, created_from: values.created_from ? `${values.created_from}T00:00:00+05:00` : '' });
     }}>
       <label>Поиск<input name="q" type="search" /></label>
-      <label>Тип<select name="kind"><option value="">Все типы</option><option value="confirmed">Подтверждение</option><option value="waitlisted">Очередь</option><option value="promoted">Освободилось место</option><option value="event_updated">Изменение программы</option><option value="event_cancelled">Отмена мероприятия</option><option value="registration_cancelled">Отмена записи</option><option value="event_reminder">Напоминание</option></select></label>
+      <label>Тип<select name="kind"><option value="">Все типы</option><option value="confirmed">Подтверждение</option><option value="waitlisted">Очередь</option><option value="promoted">Освободилось место</option><option value="participant_registered">Запись участника</option><option value="event_published">Публикация</option><option value="event_updated">Изменение программы</option><option value="event_cancelled">Отмена мероприятия</option><option value="registration_cancelled">Отмена записи</option><option value="event_reminder">Напоминание</option></select></label>
       <label>Статус<select name="state"><option value="">Все уведомления</option><option value="unread">Непрочитанные</option><option value="read">Прочитанные</option></select></label>
       <label>Номер мероприятия<input name="event_id" type="number" min="1" /></label>
       <label>Дата с<input name="created_from" type="date" /></label>
@@ -219,5 +229,64 @@ export function Notifications({ session }) {
       <div><p>{item.message}</p><small>{formatDate(item.created_at)}, {formatTime(item.created_at)}</small></div>
       {item.read_at ? <span className="muted">Прочитано</span> : <button className="button button-outline" onClick={() => markRead(item.id)} disabled={action.busy}>Отметить прочитанным</button>}
     </article>)}</div>
+  </div>;
+}
+
+const activityTypes = {
+  account_created: 'Создание аккаунта', profile_updated: 'Настройки профиля',
+  confirmed: 'Запись на мероприятие', waitlisted: 'Лист ожидания',
+  registration_cancelled: 'Отмена записи', attended: 'Посещение',
+  review_saved: 'Отзыв', event_created: 'Создание мероприятия',
+  event_updated: 'Изменение мероприятия', event_published: 'Публикация',
+  event_cancelled: 'Отмена мероприятия', check_in: 'Проверка входа',
+};
+
+export function Activity({ session }) {
+  const [filters, setFilters] = useState({});
+  const [page, setPage] = useState(0);
+  const pageSize = 30;
+  const resource = useResource(withQuery('/me/activity', {
+    ...filters, limit: pageSize + 1, offset: page * pageSize,
+  }), session.token);
+
+  function apply(event) {
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(event.currentTarget));
+    const dayEnd = values.created_to ? `${values.created_to}T23:59:59.999999+05:00` : '';
+    setFilters({
+      ...values,
+      created_from: values.created_from ? `${values.created_from}T00:00:00+05:00` : '',
+      created_to: dayEnd,
+    });
+    setPage(0);
+  }
+
+  return <div className="container page readable">
+    <PageHeading title="История действий">Записи о ваших действиях в CampusEvents.</PageHeading>
+    <form className="filter-panel account-filters" onSubmit={apply}>
+      <label>Поиск<input name="q" type="search" /></label>
+      <label>Действие<select name="kind"><option value="">Все действия</option>
+        {Object.entries(activityTypes).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+      </select></label>
+      <label>Номер мероприятия<input name="event_id" type="number" min="1" /></label>
+      <label>Дата с<input name="created_from" type="date" /></label>
+      <label>Дата по<input name="created_to" type="date" /></label>
+      <div className="actions">
+        <button type="reset" className="button button-plain" onClick={() => { setFilters({}); setPage(0); }}>Сбросить</button>
+        <button className="button button-dark">Применить</button>
+      </div>
+    </form>
+    <Alert error={resource.error} />
+    {resource.loading && <Loading />}
+    {resource.data?.length === 0 && <Empty>Действий за выбранный период пока нет.</Empty>}
+    <div className="stack compact">{resource.data?.slice(0, pageSize).map(entry => <article className="panel notification" key={entry.id}>
+      <p>{entry.message}</p>
+      <small>{formatDate(entry.created_at)}, {formatTime(entry.created_at)}</small>
+    </article>)}</div>
+    {(page > 0 || resource.data?.length > pageSize) && <div className="pagination">
+      <button className="button button-outline" disabled={page === 0} onClick={() => setPage(value => value - 1)}>Назад</button>
+      <span>Страница {page + 1}</span>
+      <button className="button button-outline" disabled={!resource.data || resource.data.length <= pageSize} onClick={() => setPage(value => value + 1)}>Далее</button>
+    </div>}
   </div>;
 }

@@ -129,6 +129,7 @@ export function EventPage({ session }) {
           </section>
           <section className="panel">
             <h2>Отзывы{event.rating != null && ` · ${event.rating.toFixed(1)} из 5`}</h2>
+            {event.review_count > 0 && <p className="muted">Оценок: {event.review_count}</p>}
             <Alert error={reviews.error} />
             {reviews.loading && <Loading />}
             {reviews.data?.length === 0 && <p className="muted">Отзывов пока нет.</p>}

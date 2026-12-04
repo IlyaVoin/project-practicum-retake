@@ -87,6 +87,12 @@ class EventsAPITest(PostgresTestCase):
         result = self.client.put(event_url + "/review", headers=self.student, json=review)
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(self.client.get(event_url).json()["rating"], 5)
+        self.assertEqual(self.client.get(event_url).json()["review_count"], 1)
+        reviews = self.client.get(event_url + "/reviews").json()
+        self.assertEqual(reviews[0]["author"], "Алина Соколова")
+        self.assertEqual(reviews[0]["comment"], review["comment"])
+        forbidden = self.client.put(event_url + "/review", headers=self.second_student, json=review)
+        self.assertEqual(forbidden.status_code, 409)
 
     def test_concurrent_registration_waitlist_and_promotion(self):
         event = self.tournament()
@@ -159,3 +165,62 @@ class EventsAPITest(PostgresTestCase):
         result = self.client.patch(status_url, headers=self.organizer, json={"status": "cancelled"})
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(self.client.get("/api/me/events", headers=self.student).json()[0]["status"], "cancelled")
+
+    def test_signup_creates_student_session_and_rejects_duplicate_email(self):
+        payload = {
+            "full_name": "  Дарья Новикова  ",
+            "email": "Daria.Novikova@example.com",
+            "password": "NewCampus2026!",
+        }
+        for invalid in ({"email": "invalid"}, {"password": "short"}, {"role": "admin"}):
+            failed = self.client.post("/api/auth/register", json={**payload, **invalid})
+            self.assertEqual(failed.status_code, 422, failed.text)
+        signup = self.client.post("/api/auth/register", json=payload)
+        self.assertEqual(signup.status_code, 201, signup.text)
+        data = signup.json()
+        self.assertEqual(data["user"]["role"], "student")
+        self.assertEqual(data["user"]["full_name"], "Дарья Новикова")
+        headers = {"Authorization": f"Bearer {data['access_token']}"}
+        self.assertEqual(self.client.get("/api/me", headers=headers).json(), data["user"])
+        self.assertEqual(self.client.get("/api/manage/events", headers=headers).status_code, 403)
+        self.assertEqual(self.client.get("/api/me/events", headers=headers).json(), [])
+
+        duplicate = self.client.post("/api/auth/register", json={**payload, "email": payload["email"].lower()})
+        self.assertEqual(duplicate.status_code, 409, duplicate.text)
+        login = self.client.post("/api/auth/login", json={
+            "email": payload["email"].lower(), "password": payload["password"],
+        })
+        self.assertEqual(login.status_code, 200, login.text)
+        self.assertEqual(login.json()["user"]["id"], data["user"]["id"])
+
+    def test_role_cabinets_keep_separate_activity_and_notifications(self):
+        admin = self.login("admin")
+        event = self.tournament()
+        event_id = event["id"]
+        registration = self.client.post(f"/api/events/{event_id}/registration", headers=self.student)
+        self.assertEqual(registration.status_code, 200, registration.text)
+
+        for headers in (self.student, self.organizer, admin):
+            response = self.client.get("/api/me", headers=headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            profile = response.json()
+            response = self.client.patch("/api/me", headers=headers, json={
+                "full_name": profile["full_name"], "reminders_enabled": False,
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertFalse(response.json()["reminders_enabled"])
+            history = self.client.get("/api/me/activity", headers=headers)
+            self.assertEqual(history.status_code, 200, history.text)
+            expected = {"profile_updated", "confirmed"} if headers == self.student else {"profile_updated"}
+            self.assertEqual({entry["kind"] for entry in history.json()}, expected)
+
+        owner_notices = self.client.get("/api/me/notifications", headers=self.organizer).json()
+        self.assertEqual(owner_notices[0]["kind"], "participant_registered")
+        cancelled = self.client.patch(f"/api/manage/events/{event_id}/status", headers=admin, json={"status": "cancelled"})
+        self.assertEqual(cancelled.status_code, 200, cancelled.text)
+        admin_history = self.client.get("/api/me/activity", headers=admin, params={"event_id": event_id}).json()
+        self.assertEqual([entry["kind"] for entry in admin_history], ["event_cancelled"])
+        organizer_history = self.client.get("/api/me/activity", headers=self.organizer, params={"event_id": event_id}).json()
+        self.assertEqual(organizer_history, [])
+        owner_notices = self.client.get("/api/me/notifications", headers=self.organizer).json()
+        self.assertEqual(owner_notices[0]["kind"], "event_cancelled")

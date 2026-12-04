@@ -225,3 +225,8 @@ input[type=checkbox] { accent-color: var(--green); margin: 0; width: 18px; heigh
   .form-grid { grid-template-columns: minmax(0, 1fr); }
   .account-filters { grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); }
 }
+
+.account-nav { margin-top: 20px; margin-bottom: 0; }
+.account-nav .segment { display: inline-flex; align-items: center; }
+.account-nav .segment[aria-current=page] { background: var(--green); border-color: var(--green); color: white; }
+.account-nav + .page { padding-top: 24px; }

@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 from qrcode.image.svg import SvgPathImage
 
+from .activity import record_activity
 from .auth import Database, Staff, Student
 from .events import lock_staff_event
 
@@ -116,6 +117,9 @@ def register(event_id: int, user: Student, db: Database) -> Registration:
     else:
         message = f"Вы в листе ожидания: {event['title']}"
     notify(db, user.id, event_id, status, message)
+    record_activity(db, user.id, status, message, event_id)
+    notice = "Новая запись" if status == "confirmed" else "Новая заявка в листе ожидания"
+    notify(db, event["organizer_id"], event_id, "participant_registered", f"{notice}: {event['title']}")
     return get_registration(db, row["id"])
 
 
@@ -137,7 +141,9 @@ def cancel_registration(event_id: int, user: Student, db: Database) -> Registrat
         "UPDATE registrations SET status = 'cancelled', updated_at = clock_timestamp() WHERE id = %s",
         (registration["id"],),
     )
-    notify(db, user.id, event_id, "registration_cancelled", f"Запись отменена: {event['title']}")
+    message = f"Запись отменена: {event['title']}"
+    notify(db, user.id, event_id, "registration_cancelled", message)
+    record_activity(db, user.id, "registration_cancelled", message, event_id)
     if registration["status"] == "confirmed":
         next_student = db.execute(
             """
@@ -248,7 +254,7 @@ def check_in(event_id: int, data: CheckInInput, user: Staff, db: Database) -> Ch
         raise HTTPException(409, "Вход подтверждается во время мероприятия")
     ticket = db.execute(
         """
-        SELECT t.id, u.full_name FROM tickets t
+        SELECT t.id, u.id AS user_id, u.full_name FROM tickets t
         JOIN registrations r ON r.id = t.registration_id JOIN users u ON u.id = r.user_id
         WHERE t.code = %s AND r.event_id = %s AND r.status = 'confirmed'
         """,
@@ -267,4 +273,6 @@ def check_in(event_id: int, data: CheckInInput, user: Staff, db: Database) -> Ch
     ).fetchone()
     if row is None:
         raise HTTPException(409, "Вход по этому билету уже подтверждён")
+    record_activity(db, user.id, "check_in", f"Отмечен вход участника: {event['title']}", event_id)
+    record_activity(db, ticket["user_id"], "attended", f"Подтверждено посещение: {event['title']}", event_id)
     return CheckIn(full_name=ticket["full_name"], checked_in_at=row["checked_in_at"])

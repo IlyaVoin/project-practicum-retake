@@ -130,3 +130,36 @@ test.describe('мобильный экран', () => {
     }
   });
 });
+
+test('новый студент создаёт аккаунт с карточки и получает билет', async ({ page, event }) => {
+  await page.goto(`/events/${event.id}`);
+  await page.getByRole('link', { name: 'Войти для записи' }).click();
+  await page.getByRole('link', { name: 'Зарегистрироваться' }).click();
+  await expect(page.getByRole('heading', { name: 'Регистрация' })).toBeVisible();
+  await page.getByLabel('Имя и фамилия').fill('Дарья Новикова');
+  await page.getByLabel('Электронная почта').fill(`student-${randomUUID()}@example.com`);
+  await page.getByLabel('Пароль').fill('NewCampus2026!');
+  await page.getByRole('button', { name: 'Создать аккаунт' }).click();
+  await expect(page).toHaveURL(new RegExp(`/events/${event.id}$`));
+  await page.getByRole('button', { name: 'Записаться', exact: true }).click();
+  await expectTicket(page);
+  await page.keyboard.press('Escape');
+  await openMyEvents(page);
+  await expect(page.getByRole('heading', { name: event.title })).toBeVisible();
+});
+
+for (const email of [firstStudent, 'organizer@campus.example', 'admin@campus.example']) {
+  test(`разделы личного кабинета доступны для ${email}`, async ({ page }) => {
+    await page.goto('/login');
+    await signIn(page, email);
+    const cabinet = page.getByRole('navigation', { name: 'Личный кабинет' });
+    await cabinet.getByRole('link', { name: 'Настройки профиля' }).click();
+    await expect(page.getByRole('heading', { name: 'Профиль' })).toBeVisible();
+    await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    await expect(page.getByText('Настройки сохранены.')).toBeVisible();
+    await cabinet.getByRole('link', { name: 'История действий' }).click();
+    await expect(page.getByText('Настройки профиля обновлены', { exact: true }).first()).toBeVisible();
+    await cabinet.getByRole('link', { name: 'Уведомления' }).click();
+    await expect(page.getByRole('heading', { name: 'Уведомления' })).toBeVisible();
+  });
+}

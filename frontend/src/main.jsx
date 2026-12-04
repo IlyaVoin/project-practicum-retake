@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { Bell, LogOut, UserRound } from 'lucide-react';
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { api, ApiError, errorMessage } from './api';
-import { Login, MyEvents, Notifications, Profile } from './account';
+import { Activity, AuthForm, MyEvents, Notifications, Profile } from './account';
 import { Catalog, EventPage, Home } from './catalog';
 import { Management } from './management';
 import { Alert, Brand, Loading, PageHeading } from './ui';
@@ -95,7 +95,15 @@ function Protected({ session, role, children }) {
   if (!session.user) return <Navigate replace to="/login" state={{ returnTo: location.pathname }} />;
   if (role === 'student' && session.user.role !== 'student') return <Navigate replace to="/manage" />;
   if (role === 'staff' && session.user.role === 'student') return <Navigate replace to="/me/events" />;
-  return children;
+  return <>
+    <nav className="container segmented account-nav" aria-label="Личный кабинет">
+      <NavLink className="segment" to={session.user.role === 'student' ? '/me/events' : '/manage'}>Мероприятия</NavLink>
+      <NavLink className="segment" to="/me/activity">История действий</NavLink>
+      <NavLink className="segment" end to="/me">Настройки профиля</NavLink>
+      <NavLink className="segment" to="/me/notifications">Уведомления</NavLink>
+    </nav>
+    {children}
+  </>;
 }
 
 function App() {
@@ -111,8 +119,10 @@ function App() {
         <Route path="/" element={<Home />} />
         <Route path="/events" element={<Catalog />} />
         <Route path="/events/:id" element={<EventPage key={location.pathname} session={session} />} />
-        <Route path="/login" element={<Login session={session} />} />
+        <Route path="/login" element={<AuthForm key="login" session={session} />} />
+        <Route path="/register" element={<AuthForm key="register" session={session} signup />} />
         <Route path="/me" element={<Protected session={session}><Profile session={session} /></Protected>} />
+        <Route path="/me/activity" element={<Protected session={session}><Activity session={session} /></Protected>} />
         <Route path="/me/events" element={<Protected session={session} role="student"><MyEvents session={session} /></Protected>} />
         <Route path="/me/notifications" element={<Protected session={session}><Notifications session={session} /></Protected>} />
         <Route path="/manage" element={<Protected session={session} role="staff"><Management session={session} /></Protected>} />

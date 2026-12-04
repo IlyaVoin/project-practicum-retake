@@ -25,11 +25,11 @@ class MigrationTest(PostgresTestCase):
                 {
                     "roles", "users", "sessions", "categories", "tags", "venues",
                     "events", "event_tags", "registrations", "tickets", "check_ins",
-                    "reviews", "notifications", "schema_migrations",
+                    "reviews", "notifications", "activity_log", "schema_migrations",
                 },
             )
             versions = connection.execute("SELECT version FROM schema_migrations ORDER BY version")
-            self.assertEqual([row["version"] for row in versions], [1, 2])
+            self.assertEqual([row["version"] for row in versions], [1, 2, 3])
             roles = connection.execute("SELECT code FROM roles ORDER BY id")
             self.assertEqual([row["code"] for row in roles], ["student", "organizer", "admin"])
             self.assertEqual(connection.execute("SELECT name FROM categories").fetchone()["name"], "Лекции")
@@ -48,7 +48,7 @@ class MigrationTest(PostgresTestCase):
         migrate(self.dsn)
         with tempfile.TemporaryDirectory() as directory:
             migrations = Path(directory)
-            (migrations / "003_invalid.sql").write_text(
+            (migrations / "004_invalid.sql").write_text(
                 "CREATE TABLE partial (id INTEGER PRIMARY KEY);\n"
                 "INSERT INTO missing VALUES (1);\n",
                 encoding="utf-8",
@@ -58,5 +58,5 @@ class MigrationTest(PostgresTestCase):
 
         with connect(self.dsn) as connection:
             versions = connection.execute("SELECT version FROM schema_migrations ORDER BY version")
-            self.assertEqual([row["version"] for row in versions], [1, 2])
+            self.assertEqual([row["version"] for row in versions], [1, 2, 3])
             self.assertIsNone(connection.execute("SELECT to_regclass('partial') AS name").fetchone()["name"])

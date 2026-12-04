@@ -4,6 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
+from .activity import record_activity
 from .auth import Database, Student, User
 
 router = APIRouter(prefix="/api", tags=["Отзывы и уведомления"])
@@ -40,7 +41,7 @@ def reviews(event_id: int, db: Database, rating: int | None = None) -> list[Revi
 def save_review(event_id: int, data: ReviewInput, user: Student, db: Database) -> Review:
     registration = db.execute(
         """
-        SELECT r.id FROM registrations r JOIN events e ON e.id = r.event_id
+        SELECT r.id, e.title FROM registrations r JOIN events e ON e.id = r.event_id
         JOIN tickets t ON t.registration_id = r.id JOIN check_ins ci ON ci.ticket_id = t.id
         WHERE e.id = %s AND e.ends_at <= now() AND e.status = 'published'
           AND r.user_id = %s AND r.status = 'confirmed'
@@ -59,6 +60,7 @@ def save_review(event_id: int, data: ReviewInput, user: Student, db: Database) -
         """,
         (registration["id"], data.rating, data.comment.strip()),
     ).fetchone()
+    record_activity(db, user.id, "review_saved", f"Оценка {data.rating}/5: {registration['title']}", event_id)
     return Review(author=user.full_name, **row)
 
 

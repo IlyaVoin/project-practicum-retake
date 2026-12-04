@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
+from .activity import record_activity
 from .auth import Database, Profile, Staff
 
 router = APIRouter(prefix="/api", tags=["Мероприятия"])
@@ -222,6 +223,7 @@ def create_event(data: EventInput, user: Staff, db: Database) -> Event:
          data.starts_at, data.ends_at, data.capacity),
     ).fetchone()
     save_tags(db, row["id"], data.tag_ids)
+    record_activity(db, user.id, "event_created", f"Создан черновик: {data.title.strip()}", row["id"])
     return get_event(db, row["id"])
 
 
@@ -249,6 +251,7 @@ def update_event(event_id: int, data: EventInput, user: Staff, db: Database) -> 
     save_tags(db, event_id, data.tag_ids)
     if existing["status"] == "published":
         notify_registrants(db, event_id, "event_updated", f"Обновлена программа: {data.title.strip()}")
+    record_activity(db, user.id, "event_updated", f"Изменено мероприятие: {data.title.strip()}", event_id)
     return get_event(db, event_id)
 
 
@@ -273,4 +276,16 @@ def change_status(event_id: int, data: EventStatusChange, user: Staff, db: Datab
             (event_id,),
         )
     db.execute("UPDATE events SET status = %s WHERE id = %s", (data.status, event_id))
+    kind = f"event_{data.status}"
+    action = "Опубликовано" if data.status == "published" else "Отменено"
+    message = f"{action} мероприятие: {row['title']}"
+    record_activity(db, user.id, kind, message, event_id)
+    db.execute(
+        """
+        INSERT INTO notifications (user_id, event_id, kind, message, created_at)
+        SELECT u.id, %s, %s, %s, now() FROM users u JOIN roles r ON r.id = u.role_id
+        WHERE u.id <> %s AND (r.code = 'admin' OR u.id = %s)
+        """,
+        (event_id, kind, message, user.id, row["organizer_id"]),
+    )
     return get_event(db, event_id)
